@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { useGSAP } from "@gsap/react";
@@ -22,7 +22,7 @@ const DESCRIPTION =
   "Discover exceptional properties in prime locations, where thoughtful planning meets contemporary architecture. From carefully selected residential plots to beautifully designed villas and independent houses, every property represents an opportunity to build your future.";
 
 // Seconds each property stays on screen
-const HOLD = 6;
+const HOLD = 3;
 
 const css = `
 @keyframes show-progress { from { transform:scaleX(0) } to { transform:scaleX(1) } }
@@ -31,29 +31,8 @@ const css = `
 @keyframes show-rise { from { transform:translateY(115%) } to { transform:none } }
 @keyframes show-fade { from { opacity:0;transform:translateY(16px) } to { opacity:1;transform:none } }
 @keyframes show-line { from { transform:scaleX(0) } to { transform:scaleX(1) } }
-@property --beam { syntax:"<angle>"; initial-value:0deg; inherits:false }
-@keyframes show-beam { to { --beam:360deg } }
-@keyframes show-grow { from { clip-path:var(--from) } to { clip-path:inset(0px 0px 0px 0px round 0px) } }
-@keyframes show-letter { from { opacity:0;transform:translateY(100%) rotateX(-70deg);filter:blur(10px) } to { opacity:1;transform:none;filter:blur(0) } }
-@keyframes show-float { 0%,100% { translate:0 0 } 50% { translate:0 -12px } }
-@keyframes show-aurora { 0% { transform:translate(0,0) scale(1) } 50% { transform:translate(30%,20%) scale(1.35) } 100% { transform:translate(-10%,35%) scale(.9) } }
 @keyframes show-shine { from { transform:translateX(-160%) skewX(-18deg) } to { transform:translateX(420%) skewX(-18deg) } }
 
-.show-grow { animation:show-grow 1.35s cubic-bezier(.83,0,.17,1) both }
-.show-letter { display:inline-block;transform-origin:bottom;animation:show-letter .9s cubic-bezier(.16,1,.3,1) both }
-.show-float { animation:show-float 6s ease-in-out infinite }
-.show-aurora { animation:show-aurora 14s ease-in-out infinite alternate;mix-blend-mode:screen }
-/* a gold light travelling around the glass edge */
-.show-beam {
-  padding:1.5px;pointer-events:none;
-  background:conic-gradient(from var(--beam),transparent 0 70%,#d4a64a 85%,#fff 90%,transparent 100%);
-  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;
-  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude;
-  animation:show-beam 5s linear infinite
-}
-/* layers move by different amounts with the mouse, which gives depth */
-.show-back { transform:translate(calc(var(--px,0) * -28px),calc(var(--py,0) * -28px));transition:transform .6s cubic-bezier(.2,.8,.2,1) }
-.show-front { transform:translate(calc(var(--px,0) * 14px),calc(var(--py,0) * 14px));transition:transform .6s cubic-bezier(.2,.8,.2,1) }
 .show-progress { transform-origin:left;animation:show-progress ${HOLD}s linear both }
 .show-focus { animation:show-focus 1.6s cubic-bezier(.16,1,.3,1) both }
 .show-drift { animation:show-drift ${HOLD + 2}s ease-out both }
@@ -72,41 +51,12 @@ const css = `
 .show-glare { background:radial-gradient(360px circle at var(--mx,20%) var(--my,0%),rgba(255,255,255,.14),transparent 65%) }
 
 @media(prefers-reduced-motion:reduce) {
-  .show-progress,.show-grow,.show-drift,.show-letter,.show-fade,.show-line,.show-float,.show-aurora,.show-beam { animation:none }
-  .show-back,.show-front { transform:none }
+  .show-progress,.show-focus,.show-drift,.show-rise,.show-fade,.show-line { animation:none }
   .show-shine { display:none }
 }
 `;
 
 const SUMMARY_FACTS = ["Price", "Land area", "Facing", "Documents"];
-
-/** Counts the first number in a value up from zero, e.g. "₹ 28 Lakhs". */
-function CountUp({ value }: { value: string }) {
-  const ref = useRef<HTMLSpanElement>(null);
-
-  useEffect(() => {
-    const el = ref.current;
-    const found = value.match(/\d[\d,]*/);
-    if (!el || !found || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-
-    const target = Number(found[0].replace(/,/g, ""));
-    const counter = { n: 0 };
-    const tween = gsap.to(counter, {
-      n: target,
-      duration: 1.6,
-      delay: 0.5,
-      ease: "power3.out",
-      onUpdate: () => {
-        el.textContent = value.replace(found[0], Math.round(counter.n).toLocaleString("en-IN"));
-      },
-    });
-    return () => {
-      tween.kill();
-    };
-  }, [value]);
-
-  return <span ref={ref}>{value}</span>;
-}
 
 export default function PropertyStory({
   scenes,
@@ -122,26 +72,8 @@ export default function PropertyStory({
 }) {
   const root = useRef<HTMLElement>(null);
   const panels = useRef<HTMLDivElement>(null);
-  const thumbs = useRef<(HTMLButtonElement | null)[]>([]);
-  const [{ active, previous, from }, setSlide] = useState({
-    active: 0,
-    previous: -1,
-    from: "inset(32% 32% 32% 32% round 24px)",
-  });
-
-  const select = (i: number) => {
-    if (i === active) return;
-    let origin = "inset(32% 32% 32% 32% round 24px)";
-    const thumb = thumbs.current[i]?.getBoundingClientRect();
-    const stageBox = panels.current?.querySelector("[data-stage]")?.getBoundingClientRect();
-    if (thumb && stageBox) {
-      const bleed = 16; // the photo layer is slightly larger than the showcase
-      origin = `inset(${thumb.top - stageBox.top + bleed}px ${stageBox.right - thumb.right + bleed}px ${
-        stageBox.bottom - thumb.bottom + bleed
-      }px ${thumb.left - stageBox.left + bleed}px round 14px)`;
-    }
-    setSlide({ active: i, previous: active, from: origin });
-  };
+  const [[active, previous], setSlide] = useState([0, -1]);
+  const select = (i: number) => setSlide((now) => (now[0] === i ? now : [i, now[0]]));
   const [held, setHeld] = useState(false); // pointer is on the thumbnails
   const [inView, setInView] = useState(false);
 
@@ -183,29 +115,22 @@ export default function PropertyStory({
           },
         );
 
-        // The showcase widens to full size as you scroll to it
-        gsap.fromTo(
-          q("[data-stage]"),
-          { clipPath: "inset(10% 16% 10% 16% round 60px)", scale: 0.9 },
-          {
-            clipPath: "inset(0% 0% 0% 0% round 28px)",
-            scale: 1,
-            ease: "none",
-            scrollTrigger: { trigger: panels.current, start: "clamp(top 95%)", end: "clamp(top 30%)", scrub: 0.8 },
-          },
-        );
-        gsap.fromTo(
-          q("[data-thumb]"),
-          { opacity: 0, y: 40 },
-          {
-            opacity: 1,
-            y: 0,
-            stagger: 0.09,
-            duration: 0.8,
-            ease: "power3.out",
-            scrollTrigger: { trigger: panels.current, start: "top 55%", toggleActions: "play none none reverse" },
-          },
-        );
+        // The showcase opens from the middle, thumbnails follow
+        gsap
+          .timeline({
+            scrollTrigger: { trigger: panels.current, start: "top 80%", toggleActions: "play none none reverse" },
+          })
+          .fromTo(
+            q("[data-stage]"),
+            { clipPath: "inset(12% 30% 12% 30% round 28px)", scale: 0.9 },
+            { clipPath: "inset(0% 0% 0% 0% round 28px)", scale: 1, duration: 1.1, ease: "power4.inOut", clearProps: "clipPath,transform" },
+          )
+          .fromTo(
+            q("[data-thumb]"),
+            { opacity: 0, y: 40 },
+            { opacity: 1, y: 0, stagger: 0.08, duration: 0.7, ease: "power3.out" },
+            "-=0.4",
+          );
       });
     },
     { scope: root },
@@ -216,7 +141,6 @@ export default function PropertyStory({
   }, [refreshKey]);
 
   const scene = scenes[active];
-  const price = scene.facts.find(([key]) => key === "Price")?.[1];
 
   return (
     <section ref={root} className="overflow-hidden bg-white px-5 py-14 sm:py-20 lg:px-8" aria-label="Plots and villas">
@@ -261,51 +185,18 @@ export default function PropertyStory({
         <div ref={panels} className="mt-10">
           <div
             data-stage
-            onPointerMove={(e) => {
-              if (e.pointerType !== "mouse") return;
-              const box = e.currentTarget.getBoundingClientRect();
-              e.currentTarget.style.setProperty("--px", String((e.clientX - box.left) / box.width - 0.5));
-              e.currentTarget.style.setProperty("--py", String((e.clientY - box.top) / box.height - 0.5));
-            }}
-            onPointerLeave={(e) => {
-              e.currentTarget.style.setProperty("--px", "0");
-              e.currentTarget.style.setProperty("--py", "0");
-            }}
             className="relative h-[720px] overflow-hidden rounded-[28px] bg-navy text-white shadow-[0_40px_90px_rgba(7,21,47,.28)] lg:h-[600px]"
           >
-            {/* The next photo grows out of its thumbnail */}
-            <div className="show-back absolute -inset-4">
-              {previous >= 0 && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={scenes[previous].image} alt="" className="absolute inset-0 h-full w-full scale-[1.06] object-cover" />
-              )}
-              <div key={active} className="show-grow absolute inset-0" style={{ "--from": from } as CSSProperties}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={scene.image} alt={scene.alt} className="show-drift h-full w-full object-cover" />
-              </div>
+            {/* The new photo comes into focus over the previous one */}
+            {previous >= 0 && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={scenes[previous].image} alt="" className="absolute inset-0 h-full w-full scale-[1.06] object-cover" />
+            )}
+            <div key={active} className="show-focus absolute inset-0">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={scene.image} alt={scene.alt} className="show-drift h-full w-full object-cover" />
             </div>
             <div className="absolute inset-0 bg-gradient-to-t from-navy/70 via-transparent to-navy/20" />
-
-            {/* Slow coloured light */}
-            <div aria-hidden="true" className="show-aurora pointer-events-none absolute -left-20 -top-24 h-96 w-96 rounded-full bg-gold/35 blur-3xl" />
-            <div aria-hidden="true" className="show-aurora pointer-events-none absolute -bottom-32 right-10 h-[28rem] w-[28rem] rounded-full bg-royal-blue/60 blur-3xl" style={{ animationDelay: "-7s" }} />
-
-            {/* Floating price card */}
-            {price && (
-              <div className="show-front absolute right-6 top-24 hidden lg:block">
-                <div className="show-float">
-                  <div key={`price-${active}`} className="show-fade" style={{ animationDelay: "700ms" }}>
-                    <div className="show-glass relative rounded-3xl px-7 py-5">
-                      <div className="show-beam absolute inset-0 rounded-3xl" />
-                      <p className="text-[10px] uppercase tracking-[0.3em] text-white/60">Price</p>
-                      <p className="mt-1 font-heading text-3xl font-medium">
-                        <CountUp value={price} />
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
 
             {/* Counter */}
             <p className="show-glass absolute right-4 top-4 rounded-full px-5 py-2 font-heading text-sm tracking-[0.2em] lg:right-6 lg:top-6">
@@ -315,14 +206,13 @@ export default function PropertyStory({
 
             {/* Details on frosted glass */}
             <div
-              className="show-front show-glass absolute inset-x-3 bottom-[104px] overflow-hidden rounded-3xl lg:bottom-6 lg:left-6 lg:right-auto lg:top-6 lg:w-[430px]"
+              className="show-glass absolute inset-x-3 bottom-[104px] overflow-hidden rounded-3xl lg:bottom-6 lg:left-6 lg:right-auto lg:top-6 lg:w-[430px]"
               onPointerMove={(e) => {
                 const box = e.currentTarget.getBoundingClientRect();
                 e.currentTarget.style.setProperty("--mx", `${e.clientX - box.left}px`);
                 e.currentTarget.style.setProperty("--my", `${e.clientY - box.top}px`);
               }}
             >
-              <div className="show-beam absolute inset-0 rounded-3xl" />
               <div className="show-glare pointer-events-none absolute inset-0" />
               <div key={`shine-${active}`} className="show-shine pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/15 to-transparent" />
 
@@ -333,20 +223,15 @@ export default function PropertyStory({
                 </p>
 
                 <h3 aria-label={scene.title} className="mt-3 font-heading text-2xl font-medium leading-tight tracking-tight lg:mt-5 lg:text-4xl">
-                  {scene.title.split(" ").map((word, w, words) => {
-                    const before = words.slice(0, w).join("").length;
-                    return (
-                      <span key={w} aria-hidden="true">
-                        <span className="inline-block whitespace-nowrap">
-                          {Array.from(word).map((char, c) => (
-                            <span key={c} className="show-letter" style={{ animationDelay: `${350 + (before + c) * 30}ms` }}>
-                              {char}
-                            </span>
-                          ))}
-                        </span>{" "}
-                      </span>
-                    );
-                  })}
+                  {scene.title.split(" ").map((word, w) => (
+                    <span key={w} aria-hidden="true">
+                      <span className="inline-block overflow-hidden pb-1 align-bottom">
+                        <span className="show-rise" style={{ animationDelay: `${200 + w * 90}ms` }}>
+                          {word}
+                        </span>
+                      </span>{" "}
+                    </span>
+                  ))}
                 </h3>
 
                 {scene.facts.length > 0 ? (
@@ -360,7 +245,7 @@ export default function PropertyStory({
                             {key}
                           </dt>
                           <dd className="show-fade text-right font-heading text-sm font-medium lg:text-base" style={{ animationDelay: `${560 + n * 100}ms` }}>
-                            {key === "Price" || key === "Land area" ? <CountUp value={value} /> : value}
+                            {value}
                           </dd>
                         </div>
                       ))}
@@ -398,9 +283,6 @@ export default function PropertyStory({
                 <button
                   key={item.title}
                   data-thumb
-                  ref={(el) => {
-                    thumbs.current[i] = el;
-                  }}
                   type="button"
                   onClick={() => select(i)}
                   aria-pressed={i === active}

@@ -65,7 +65,7 @@ const photo = (i: number, width = 1280) => {
 // Photos for the hero and story. Swap in your own property photos here.
 const SHOWCASE = PHOTOS.slice(0, 10).map(([, alt], i) => ({ src: photo(i, 1920), alt }));
 
-const COMPANY_NAME = "Organization Name";
+const COMPANY_NAME = "Nexus Homes";
 
 const PROPERTIES: Property[] = [
   {
