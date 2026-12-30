@@ -2,18 +2,41 @@
 
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
-import gsap from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { Sky } from "three/addons/objects/Sky.js";
-import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
-import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
-import { BokehPass } from "three/addons/postprocessing/BokehPass.js";
-import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { CinematicRenderer } from "./cinematicRenderer";
 import { createEstate, smooth, type Estate } from "./estateScene";
 
 const STAGES=["Empty Land","Residential Plots","Luxury Villa","Commercial Properties","Farmhouse"];
 const START=[0,.185,.365,.575,.825];
+
+// Scroll fraction -> original scene timeline. The buildings and camera
+// keyframes are unchanged; faster travel segments receive more scrolling room.
+// The farmhouse starts at 89% of the physical scroll distance and reaches its
+// final camera position at the very end, with no extra pinned hold.
+const SCROLL_TIMELINE:[number,number][]=[
+  [0,0],[.16,.17],[.18,.185],
+  [.32,.35],[.38,.365],
+  [.46,.415],[.54,.49],[.60,.55],[.64,.575],
+  [.665,.585],[.735,.65],[.81,.765],[.865,.808],[.89,.825],
+  [.91,.84],[.95,.91],[1,1],
+];
+function sceneAtScroll(scroll:number){
+  const x=THREE.MathUtils.clamp(scroll,0,1);
+  for(let i=1;i<SCROLL_TIMELINE.length;i++){
+    const [a,p]=SCROLL_TIMELINE[i-1], [b,q]=SCROLL_TIMELINE[i];
+    if(x<=b)return THREE.MathUtils.lerp(p,q,(x-a)/(b-a));
+  }
+  return 1;
+}
+function scrollAtScene(p:number){
+  const x=THREE.MathUtils.clamp(p,0,1);
+  for(let i=1;i<SCROLL_TIMELINE.length;i++){
+    const [a,v]=SCROLL_TIMELINE[i-1], [b,w]=SCROLL_TIMELINE[i];
+    if(x<=w)return THREE.MathUtils.lerp(a,b,(x-v)/(w-v));
+  }
+  return 1;
+}
 type V=[number,number,number];
 type Shot={p:number;eye:V;look:V;fov:number};
 const SHOTS:Shot[]=[
@@ -51,24 +74,29 @@ export default function PropertyJourney() {
   useEffect(()=>{
     if(!section.current||!host.current)return;
     const ele=section.current,container=host.current;
-    gsap.registerPlugin(ScrollTrigger);
+    const pinnedScreen=container.parentElement;
     const motion=window.matchMedia("(prefers-reduced-motion: reduce)").matches;setReduced(motion);
     let renderer:THREE.WebGLRenderer;
     try{renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:"high-performance",alpha:false});}
     catch{setState("error");return;}
     let destroyed=false,frame=0,refreshFrame=0,active=true,needsRender=true,lastStage=-1;
-    let trigger:gsap.core.Tween|undefined,estate:Estate|undefined,hdr:THREE.DataTexture|undefined;
-    let composer:EffectComposer|undefined,bokeh:BokehPass|undefined,output:OutputPass|undefined;
-    const px=Math.min(window.devicePixelRatio||1,1.65);renderer.setPixelRatio(px);
+    let estate:Estate|undefined,hdr:THREE.DataTexture|undefined;
+    let cinematic:CinematicRenderer|undefined;
+    let cssW=1,cssH=1,quality=1,baseScale=1,ema=16.7,badFrames=0,goodFrames=0;
+    let lastDraw=0,lastMove=0,lastShadow=-1000,lastRest=false,shadowBound=0,shadowP=-1;
+    let shadowDirty=true,assetsReady=false;
+    let targetProgress=0,scrollFraction=0,lastTick=0;
+    const shadowTarget=new THREE.Vector3(1e6,1e6,1e6);
+    renderer.setPixelRatio(1);
     renderer.outputColorSpace=THREE.SRGBColorSpace;
     renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.04;
-    renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;
     renderer.domElement.setAttribute("aria-hidden","true");container.appendChild(renderer.domElement);
     const scene=new THREE.Scene();scene.background=new THREE.Color("#a7c4d5");
     scene.fog=new THREE.FogExp2("#c1d0cc",.00138);
     const camera=new THREE.PerspectiveCamera(43,1,.16,1300),target=new THREE.Vector3();
     const sun=new THREE.DirectionalLight("#fff0d1",2.7),sunDir=new THREE.Vector3(-.61,.74,.52).normalize();
-    sun.castShadow=true;const shadowSize=Math.min(4096,renderer.capabilities.maxTextureSize);
+    sun.castShadow=true;const shadowSize=Math.min(3072,renderer.capabilities.maxTextureSize);
     sun.shadow.mapSize.set(shadowSize,shadowSize);sun.shadow.camera.near=.5;sun.shadow.camera.far=250;
     sun.shadow.bias=-.000075;sun.shadow.normalBias=.035;sun.shadow.radius=2;
     sun.shadow.camera.left=-80;sun.shadow.camera.right=80;sun.shadow.camera.top=80;sun.shadow.camera.bottom=-80;sun.shadow.camera.updateProjectionMatrix();
@@ -76,53 +104,66 @@ export default function PropertyJourney() {
     const sky=new Sky();sky.scale.setScalar(1100);
     sky.material.uniforms.turbidity.value=2.6;sky.material.uniforms.rayleigh.value=2.4;sky.material.uniforms.mieCoefficient.value=.0024;sky.material.uniforms.mieDirectionalG.value=.79;sky.material.uniforms.sunPosition.value.copy(sunDir);scene.add(sky);
     // Reflections fall back to the procedural atmosphere if the optional HDRI is unavailable.
-    const pmrem=new THREE.PMREMGenerator(renderer);
     let fallbackEnv:THREE.WebGLRenderTarget|undefined;
-    try{
-      const es=new THREE.Scene(),sk=new Sky();sk.scale.setScalar(500);
-      for(const k of Object.keys(sky.material.uniforms))sk.material.uniforms[k].value=sky.material.uniforms[k].value;
-      es.add(sk);fallbackEnv=pmrem.fromScene(es,.04,.1,1000);scene.environment=fallbackEnv.texture;scene.environmentIntensity=.64;sk.geometry.dispose();sk.material.dispose();
-    }catch{ /* direct sunlight is still available */ }
-    pmrem.dispose();
-    const hdTask=new HDRLoader().loadAsync("/models/nexus-real-sky.hdr").then(t=>{
+    const hdTask=new HDRLoader().loadAsync("/models/nexus-lighting.hdr").then(t=>{
       if(destroyed){t.dispose();return;}hdr=t;t.mapping=THREE.EquirectangularReflectionMapping;scene.environment=t;scene.environmentIntensity=.80;needsRender=true;
-    }).catch(()=>{ /* no texture dependency for the actual geometry */ });
-    // Depth-of-field is a real depth-buffer effect, with gentle focus tracking.
-    try{
-      const rt=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthBuffer:true});
-      rt.samples=Math.min(4,renderer.capabilities.maxSamples);
-      composer=new EffectComposer(renderer,rt);composer.addPass(new RenderPass(scene,camera));
-      bokeh=new BokehPass(scene,camera,{focus:40,aperture:.00010,maxblur:.006});
-      composer.addPass(bokeh);output=new OutputPass();composer.addPass(output);composer.setPixelRatio(px);
-    }catch(e){console.warn("Cinematic depth-of-field fallback",e);composer?.dispose();composer=undefined;}
+    }).catch(()=>{
+      if(destroyed)return;
+      const pmrem=new THREE.PMREMGenerator(renderer);
+      try{
+        const es=new THREE.Scene(),sk=new Sky();sk.scale.setScalar(500);
+        for(const k of Object.keys(sky.material.uniforms))sk.material.uniforms[k].value=sky.material.uniforms[k].value;
+        es.add(sk);fallbackEnv=pmrem.fromScene(es,.04,.1,1000);scene.environment=fallbackEnv.texture;scene.environmentIntensity=.64;sk.geometry.dispose();sk.material.dispose();
+      }catch{ /* directional and hemisphere lighting remain available */ }
+      pmrem.dispose();
+    });
+    // Full-resolution output, with adaptive internal resolution while moving.
+    // One shared depth buffer, rather than re-rendering the scene in BokehPass.
+    try{cinematic=new CinematicRenderer(renderer);}
+    catch(e){console.warn("Nexus depth resolve fallback",e);}
+    function applyResolution(){
+      const idleScale=lastRest?Math.min(1.18,Math.sqrt(2_800_000/(cssW*cssH*baseScale*baseScale))):1;
+      const w=Math.max(1,Math.round(cssW*baseScale*quality*idleScale)),h=Math.max(1,Math.round(cssH*baseScale*quality*idleScale));
+      renderer.setSize(w,h,false);cinematic?.setSize(w,h);needsRender=true;
+    }
     const progress={value:motion?.55:0};
+    targetProgress=progress.value;
+    function readScroll(){
+      if(motion||!assetsReady)return;
+      // Compute the ACTUAL sticky travel, not cached window-height math.
+      // Handles changing viewport heights, navbar position and layout shifts.
+      const rect=ele.getBoundingClientRect();
+      const pinnedHeight=pinnedScreen?.getBoundingClientRect().height||window.innerHeight;
+      const travel=Math.max(1,rect.height-pinnedHeight);
+      scrollFraction=THREE.MathUtils.clamp(-rect.top/travel,0,1);
+      targetProgress=sceneAtScroll(scrollFraction);
+    }
+    function syncBounds(){readScroll();}
+    window.addEventListener("scroll",readScroll,{passive:true});
+    window.addEventListener("resize",syncBounds,{passive:true});
     function update(){
       const p=progress.value;shotAt(p,camera,target,camera.aspect);
       let s=0;for(let i=0;i<START.length;i++)if(p>=START[i])s=i;
       if(s!==lastStage){lastStage=s;setStage(s);}
-      if(bar.current)bar.current.style.transform="scaleX("+p+")";
+      if(bar.current)bar.current.style.transform="scaleX("+scrollAtScene(p)+")";
       if(estate){
         for(const {node,start,end,mode,baseY} of estate.layers){
           const f=smooth((p-start)/(end-start));node.visible=p>start;
           if(mode==="spread"){node.scale.set(Math.max(.001,f),1,Math.max(.001,f));node.position.y=baseY-(1-f)*.04;}
           else {node.scale.set(1,Math.max(.001,f),1);node.position.y=baseY-(1-f)*.11;}
         }
-        estate.rawGrass.visible=p<.22;
+
       }
-      sun.target.position.copy(target);sun.target.position.y=0;
-      sun.position.copy(sun.target.position).addScaledVector(sunDir,103);
-      const bound=THREE.MathUtils.clamp(camera.position.distanceTo(target)*.64,23,78);
-      const sh=sun.shadow.camera;sh.left=-bound;sh.right=bound;sh.top=bound;sh.bottom=-bound;sh.updateProjectionMatrix();
-      if(bokeh){
-        (bokeh.uniforms as Record<string, THREE.IUniform<number>>).focus.value=camera.position.distanceTo(target);
-        (bokeh.uniforms as Record<string, THREE.IUniform<number>>).aperture.value=s<2?.000075:.00011;
-        (bokeh.uniforms as Record<string, THREE.IUniform<number>>).maxblur.value=s<2?.0035:.0055;
-      }
+      lastMove=performance.now();
+      if(lastRest){lastRest=false;applyResolution();}
       needsRender=true;
     }
     function resize(){
       const w=Math.max(1,container.clientWidth),h=Math.max(1,container.clientHeight);
-      camera.aspect=w/h;renderer.setSize(w,h,false);composer?.setSize(w,h);update();
+      cssW=w;cssH=h;camera.aspect=w/h;
+      // Keep 1080p renders sharp. Limit excessive 4K/device-pixel-ratio workloads.
+      baseScale=Math.min(window.devicePixelRatio||1,1.35,Math.sqrt(2_500_000/(w*h)));
+      applyResolution();update();shadowDirty=true;syncBounds();
     }
     const observer=new ResizeObserver(resize);observer.observe(container);
     const io=new IntersectionObserver(([entry])=>{active=entry.isIntersecting;needsRender=true;},{rootMargin:"120px"});io.observe(container);
@@ -130,29 +171,67 @@ export default function PropertyJourney() {
     // Defer the procedural build a frame so the loading state can paint.
     const buildFrame=requestAnimationFrame(()=>{
       if(destroyed)return;
-      try{estate=createEstate(Math.min(16,renderer.capabilities.getMaxAnisotropy()),()=>{needsRender=true;});scene.add(estate.root);update();}
+      try{estate=createEstate(Math.min(16,renderer.capabilities.getMaxAnisotropy()),()=>{needsRender=true;shadowDirty=true;});scene.add(estate.root);update();}
       catch(e){console.error("Nexus geometry creation failed:",e);setState("error");return;}
       Promise.allSettled([estate.treeTask,hdTask]).then(()=>{
-        if(destroyed)return;setState("ready");update();
+        if(destroyed)return;assetsReady=true;setState("ready");update();shadowDirty=true;
         refreshFrame=requestAnimationFrame(()=>{
           if(destroyed)return;
-          if(!motion)trigger=gsap.to(progress,{value:1,ease:"none",onUpdate:update,scrollTrigger:{trigger:ele,start:"top top",end:"bottom bottom",scrub:.85,invalidateOnRefresh:true}});
-          ScrollTrigger.refresh();needsRender=true;
+          syncBounds();needsRender=true;
         });
       });
     });
-    function render(){
+    function render(now=performance.now()){
       frame=requestAnimationFrame(render);
-      if(!active||!needsRender)return;
-      needsRender=false;
-      try{if(composer)composer.render();else renderer.render(scene,camera);}
-      catch(e){console.warn("Nexus postprocessing fallback",e);composer?.dispose();composer=undefined;renderer.render(scene,camera);}
+      if(!active||!assetsReady){lastTick=now;return;}
+      const dt=Math.min(250,Math.max(1,now-(lastTick||now-16.7)));lastTick=now;
+      if(Math.abs(targetProgress-progress.value)>.00015 || (scrollFraction>=1 && progress.value!==1)){
+        // Time-based damping is independent of frame rate. Low FPS never causes
+        // a large queue of intermediate construction or camera updates.
+        const delta=targetProgress-progress.value;
+        // Slower, critically responsive scroll easing through the four early
+        // stages. Near the exit, catch up promptly instead of leaving a long
+        // stationary farmhouse shot after the user has finished scrolling.
+        const timeConstant=scrollFraction>=.96?75:185;
+        progress.value+=delta*(1-Math.exp(-dt/timeConstant));
+        if(scrollFraction>=1 || Math.abs(targetProgress-progress.value)<.0005)
+          progress.value=targetProgress;
+        update();
+      }
+      const moving=now-lastMove<180;
+      if(!moving&&!lastRest){
+        lastRest=true;shadowDirty=true;needsRender=true;
+        quality=1;applyResolution();
+      }
+      if(!needsRender)return;
+      // Measure consecutive rendered animation frames, not time spent idle.
+      if(moving&&lastDraw>0&&now-lastDraw<1000){
+        ema=ema*.87+(now-lastDraw)*.13;
+        badFrames=ema>23?badFrames+1:0;goodFrames=ema<17.5?goodFrames+1:0;
+        if(badFrames>=(ema>40?3:8)&&quality>.68){quality=Math.max(.68,quality-.08);badFrames=0;goodFrames=0;applyResolution();}
+        else if(goodFrames>=28&&quality<1){quality=Math.min(1,quality+.05);goodFrames=0;applyResolution();}
+      }else{ema=16.7;badFrames=goodFrames=0;}
+      lastDraw=now;needsRender=false;
+      estate?.updateDetail(camera,progress.value);
+      // Update the shadow atlas when geometry changes meaningfully or the
+      // focus region moves. Retain the exact same light and soft-shadow style.
+      const bound=THREE.MathUtils.clamp(camera.position.distanceTo(target)*.64,23,78);
+      const p=progress.value;
+      const moved=shadowTarget.distanceTo(target)>2.0||Math.abs(shadowBound-bound)>2;
+      if(shadowDirty||(now-lastShadow>75&&(moved||Math.abs(p-shadowP)>.009))){
+        sun.target.position.copy(target);sun.target.position.y=0;
+        sun.position.copy(sun.target.position).addScaledVector(sunDir,103);
+        const sh=sun.shadow.camera;sh.left=-bound;sh.right=bound;sh.top=bound;sh.bottom=-bound;sh.updateProjectionMatrix();
+        renderer.shadowMap.needsUpdate=true;shadowTarget.copy(target);shadowBound=bound;shadowP=p;lastShadow=now;shadowDirty=false;
+      }
+      try{if(cinematic)cinematic.render(scene,camera,camera.position.distanceTo(target),lastStage<2?2.5:4);else renderer.render(scene,camera);}
+      catch(e){console.warn("Nexus render resolve fallback",e);cinematic?.dispose();cinematic=undefined;renderer.setRenderTarget(null);renderer.render(scene,camera);}
     }
     render();
     return()=>{
       destroyed=true;cancelAnimationFrame(frame);cancelAnimationFrame(buildFrame);cancelAnimationFrame(refreshFrame);
-      trigger?.scrollTrigger?.kill();trigger?.kill();observer.disconnect();io.disconnect();
-      estate?.dispose();hdr?.dispose();fallbackEnv?.dispose();bokeh?.dispose();output?.dispose();composer?.dispose();
+      window.removeEventListener("scroll",readScroll);window.removeEventListener("resize",syncBounds);observer.disconnect();io.disconnect();
+      estate?.dispose();hdr?.dispose();fallbackEnv?.dispose();cinematic?.dispose();
       sky.geometry.dispose();sky.material.dispose();sun.shadow.dispose();renderer.dispose();renderer.domElement.remove();
     };
   },[]);
@@ -180,7 +259,7 @@ export default function PropertyJourney() {
 }
 const CSS=`
 .njp{position:relative;height:100svh;background:#07152f}
-.njp[data-ready="true"]{height:620vh}
+.njp[data-ready="true"]{height:700svh}
 .njp-screen{position:sticky;top:0;height:100svh;overflow:hidden;isolation:isolate;color:white}
 .njp-canvas,.njp-shade{position:absolute;inset:0}
 .njp-canvas canvas{display:block;width:100%;height:100%}

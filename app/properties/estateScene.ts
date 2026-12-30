@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 type Kind = "grass" | "earth" | "asphalt" | "stone" | "plaster" | "wood" | "roof";
 type MapSet = { map: THREE.DataTexture; normalMap: THREE.DataTexture; roughnessMap: THREE.DataTexture };
@@ -57,13 +59,15 @@ function maps(kind:Kind, anisotropy:number):MapSet {
   return {map:texture(rgb,true),normalMap:texture(norm),roughnessMap:texture(rough)};
 }
 export type BuildLayer={node:THREE.Group;start:number;end:number;mode:"rise"|"spread";baseY:number};
-export type Estate={root:THREE.Group;layers:BuildLayer[];rawGrass:THREE.InstancedMesh;grass:THREE.InstancedMesh;treeTask:Promise<void>;dispose:()=>void};
+export type Estate={root:THREE.Group;layers:BuildLayer[];treeTask:Promise<void>;updateDetail:(camera:THREE.PerspectiveCamera,p:number)=>void;dispose:()=>void};
 export function createEstate(anisotropy:number, onTrees?:()=>void):Estate {
   const root=new THREE.Group(),layers:BuildLayer[]=[];
   const mats:Record<string,THREE.MeshStandardMaterial>={};
   const resources=new Set<{dispose:()=>void}>();
+  const mapCache=new Map<Kind,MapSet>();
+  const cachedMaps=(kind:Kind)=>{let m=mapCache.get(kind);if(!m){m=maps(kind,anisotropy);mapCache.set(kind,m);}return m;};
   const mat=(name:string,color:string,roughness=.75,metalness=0,kind?:Kind)=>{
-    const m=new THREE.MeshStandardMaterial({name,color,roughness,metalness,...(kind?maps(kind,anisotropy):{})});
+    const m=new THREE.MeshStandardMaterial({name,color,roughness,metalness,...(kind?cachedMaps(kind):{})});
     if(kind){resources.add(m.map!);resources.add(m.normalMap!);resources.add(m.roughnessMap!);m.normalScale.setScalar(kind==="grass"?.75:.42);}
     mats[name]=m;resources.add(m);return m;
   };
@@ -293,22 +297,47 @@ export function createEstate(anisotropy:number, onTrees?:()=>void):Estate {
   }
   const drive=layer(farm,.83,.875,"spread");
   box(drive,gravel,4.4,.041,19.5,-.1,.023,20.5,.01);
-  // Batch architecture and repeated roof tiles into actual THREE.InstancedMesh draw calls.
-  for(const [g,b] of batches)for(const e of b.values()){
-    const m=new THREE.InstancedMesh(e.geometry,e.material,e.matrices.length);
-    e.matrices.forEach((matrix,i)=>m.setMatrixAt(i,matrix));m.instanceMatrix.needsUpdate=true;m.computeBoundingSphere();
-    m.castShadow=!e.material.transparent;m.receiveShadow=true;g.add(m);resources.add(m);
+  // Maintain instancing for high-count batches. Merge small batches by material
+  // within EACH construction layer, so construction timing and material UVs remain intact.
+  for(const [g,b] of batches){
+    const merged=new Map<THREE.Material,THREE.BufferGeometry[]>();
+    for(const e of b.values()){
+      if(e.matrices.length>=10 || e.material.transparent){
+        const m=new THREE.InstancedMesh(e.geometry,e.material,e.matrices.length);
+        e.matrices.forEach((matrix,i)=>m.setMatrixAt(i,matrix));m.instanceMatrix.needsUpdate=true;m.computeBoundingSphere();
+        m.castShadow=!e.material.transparent;m.receiveShadow=true;g.add(m);resources.add(m);
+      }else{
+        let list=merged.get(e.material);if(!list){list=[];merged.set(e.material,list);}
+        for(const matrix of e.matrices){const geo=e.geometry.index?e.geometry.toNonIndexed():e.geometry.clone();geo.applyMatrix4(matrix);list.push(geo);}
+      }
+    }
+    for(const [material,list] of merged){
+      const geo=mergeGeometries(list,false);
+      if(geo){const m=new THREE.Mesh(geo,material);m.castShadow=m.receiveShadow=true;g.add(m);resources.add(geo);}
+      else for(const item of list){const m=new THREE.Mesh(item,material);m.castShadow=m.receiveShadow=true;g.add(m);resources.add(item);}
+      if(geo)list.forEach(item=>item.dispose());
+    }
   }
   // Real blade silhouettes (not points or screen sprites); GPU per-instance transforms and colors.
   const blade=new THREE.BufferGeometry();blade.setAttribute("position",new THREE.Float32BufferAttribute([-.033,0,0,.033,0,0,-.025,.16,.02,.023,.16,.02,-.009,.31,.065,.009,.31,.065,0,.41,.15],3));blade.setIndex([0,1,2,1,3,2,2,3,4,3,5,4,4,5,6]);blade.computeVertexNormals();resources.add(blade);
-  function grassBatch(points:[number,number,number][],seed:number){
-    const r=random(seed),mesh=new THREE.InstancedMesh(blade,grassMat,points.length);
-    for(let i=0;i<points.length;i++){
-      const [x,z,s]=points[i];dummy.position.set(x,height(x,z)+.05,z);dummy.rotation.set(0,r()*TAU,0);dummy.scale.set(s*(.7+r()*.6),s*(.55+r()*.8),s);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);
-      color.setHSL(.23+r()*.055,.29+r()*.19,.24+r()*.15);mesh.setColorAt(i,color);
+  type GrassTile={mesh:THREE.InstancedMesh;center:THREE.Vector3;count:number;raw:boolean};
+  const grassTiles:GrassTile[]=[];
+  function grassBatch(points:[number,number,number][],seed:number,isRaw=false){
+    // Spatially split blades so invisible fields do not consume vertex/shading budget.
+    const tiles=new Map<string,[number,number,number][]>();
+    points.forEach(v=>{const k=Math.floor(v[0]/18)+"/"+Math.floor(v[1]/18);let a=tiles.get(k);if(!a){a=[];tiles.set(k,a);}a.push(v);});
+    const r=random(seed);
+    for(const [key,entries] of tiles){
+      const [tx,tz]=key.split("/").map(Number);
+      const mesh=new THREE.InstancedMesh(blade,grassMat,entries.length);
+      for(let i=0;i<entries.length;i++){
+        const [x,z,s]=entries[i];dummy.position.set(x,height(x,z)+.05,z);dummy.rotation.set(0,r()*TAU,0);dummy.scale.set(s*(.7+r()*.6),s*(.55+r()*.8),s);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);
+        color.setHSL(.23+r()*.055,.29+r()*.19,.24+r()*.15);mesh.setColorAt(i,color);
+      }
+      mesh.instanceMatrix.needsUpdate=true;if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
+      mesh.receiveShadow=true;mesh.castShadow=false;mesh.computeBoundingSphere();root.add(mesh);resources.add(mesh);
+      grassTiles.push({mesh,center:new THREE.Vector3((tx+.5)*18,0,(tz+.5)*18),count:entries.length,raw:isRaw});
     }
-    mesh.instanceMatrix.needsUpdate=true;if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
-    mesh.receiveShadow=true;mesh.castShadow=false;mesh.computeBoundingSphere();root.add(mesh);resources.add(mesh);return mesh;
   }
   const r=random(98142),wild:[number,number,number][]=[],raw:[number,number,number][]=[];
   for(let i=0;i<145000;i++){
@@ -323,41 +352,66 @@ export function createEstate(anisotropy:number, onTrees?:()=>void):Estate {
   for(const [cx,cz] of [[-22,0],[-4,0],[29,-23],[49,-24],[75,51],[101,53],[79,64],[99,39]]){
     for(let i=0;i<3200;i++){const dx=(r()-.5)*3.6,dz=(r()-.5)*11.8;if((dx/1.8)**2+(dz/5.9)**2>1)continue;const x=cx+dx+.45*Math.sin(dz),z=cz+dz;wild.push([x,z,.23+r()*.54]);}
   }
-  const rawGrass=grassBatch(raw,19),grass=grassBatch(wild,71);
+  grassBatch(raw,19,true);grassBatch(wild,71);
   // Irregular groves and property's landscaping. The natural tree asset is shared by instancing.
   const fixed:[number,number,number][]=[[-23,-1,.68],[-4,-3,.85],[-23,10,.71],[29,-29,.80],[48,-29,.8],[76,48,1.05],[101,47,.91],[80,41,1.07],[94,41,.87],[76,61,.85],[100,61,.91]];
   const treePoints:[number,number,number][]=[];
   for(const [cx,cz] of [[-81,-48],[-85,38],[-22,-70],[47,-70],[107,-37],[125,55],[-84,79],[32,90],[119,108]]){
     for(let i=0;i<4;i++)treePoints.push([cx+(r()-.5)*24,cz+(r()-.5)*23,.68+r()*.76]);
   }
-  // Some trees inside the site are retained only when clear of the developed buildings.
-  let cancelled=false;
-  const loadTree=(url:string,points:[number,number,number][])=>new GLTFLoader().loadAsync(url).then(gltf=>{
-    if(cancelled){
-      gltf.scene.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();const mm=Array.isArray(o.material)?o.material:[o.material];mm.forEach(m=>{for(const v of Object.values(m))if(v instanceof THREE.Texture)v.dispose();m.dispose();});}});return;
-    }
-    gltf.scene.updateMatrixWorld(true);
-    gltf.scene.traverse(o=>{
-      if(!(o instanceof THREE.Mesh))return;
-      const geo=o.geometry;geo.applyMatrix4(o.matrixWorld);resources.add(geo);
-      const ms=Array.isArray(o.material)?o.material:[o.material];ms.forEach(m=>{resources.add(m);for(const v of Object.values(m))if(v instanceof THREE.Texture){v.anisotropy=anisotropy;resources.add(v);}});
-      const mesh=new THREE.InstancedMesh(geo,o.material,points.length);
-      for(let i=0;i<points.length;i++){
-        const [x,z,s]=points[i];dummy.position.set(x,height(x,z)+.04,z);dummy.rotation.set(0,r()*TAU,0);dummy.scale.set(s,s,s);dummy.updateMatrix();mesh.setMatrixAt(i,dummy.matrix);
-      }
-      mesh.instanceMatrix.needsUpdate=true;mesh.castShadow=mesh.receiveShadow=true;mesh.computeBoundingSphere();root.add(mesh);resources.add(mesh);
-    });
-  }).catch(()=>{
-    if(cancelled)return;
-    // Procedural branch/leaf fallback, used only if the optional detailed tree asset is unavailable.
-    const cone=new THREE.CylinderGeometry(.065,.28,4,10),crown=new THREE.IcosahedronGeometry(1,2);resources.add(cone);resources.add(crown);
-    const trunks=new THREE.InstancedMesh(cone,bark,points.length),crowns=new THREE.InstancedMesh(crown,leaf,points.length*9);
-    points.forEach(([x,z,s],i)=>{
-      dummy.position.set(x,height(x,z)+2*s,z);dummy.rotation.set(0,0,0);dummy.scale.set(s,s,s);dummy.updateMatrix();trunks.setMatrixAt(i,dummy.matrix);
-      for(let j=0;j<9;j++){const a=j*2.399;dummy.position.set(x+Math.cos(a)*s*(.6+r()),height(x,z)+s*(3.5+r()*1.9),z+Math.sin(a)*s*(.6+r()));dummy.scale.set(s*(.8+r()*.55),s*(.65+r()*.45),s*(.8+r()*.55));dummy.updateMatrix();crowns.setMatrixAt(i*9+j,dummy.matrix);}
-    });
-    for(const m of [trunks,crowns]){m.castShadow=m.receiveShadow=true;m.computeBoundingSphere();root.add(m);resources.add(m);}
+  // One compressed GLB with three LOD scenes sharing the original texture resolution.
+  // Selection is per tree, based on screen-space size/distance. No duplicated textures.
+  const points=[...fixed,...treePoints].map(([x,z,s])=>{
+    dummy.position.set(x,height(x,z)+.04,z);dummy.rotation.set(0,r()*TAU,0);dummy.scale.set(s,s,s);dummy.updateMatrix();
+    return {matrix:dummy.matrix.clone(),center:new THREE.Vector3(x,height(x,z)+3.4*s,z),scale:s,lod:-1};
   });
-  const treeTask=Promise.all([loadTree("/models/nexus-tree.glb",fixed),loadTree("/models/nexus-tree-lod.glb",treePoints)]).then(()=>{onTrees?.();});
-  return {root,layers,rawGrass,grass,treeTask,dispose:()=>{cancelled=true;root.clear();resources.forEach(x=>x.dispose());}};
+  type TreeBatch={mesh:THREE.InstancedMesh;local:THREE.Matrix4};
+  const lods:TreeBatch[][]=[[],[],[]];let cancelled=false;
+  const treeTask=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync("/models/nexus-trees-opt.glb").then(gltf=>{
+    if(cancelled){
+      for(const sc of gltf.scenes)sc.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();const ms=Array.isArray(o.material)?o.material:[o.material];ms.forEach(m=>{for(const v of Object.values(m))if(v instanceof THREE.Texture)v.dispose();m.dispose();});}});return;
+    }
+    gltf.scenes.slice(0,3).forEach((sc,lod)=>{
+      sc.updateMatrixWorld(true);
+      sc.traverse(o=>{
+        if(!(o instanceof THREE.Mesh))return;
+        resources.add(o.geometry);const ms=Array.isArray(o.material)?o.material:[o.material];
+        ms.forEach(m=>{resources.add(m);for(const v of Object.values(m))if(v instanceof THREE.Texture){v.anisotropy=anisotropy;resources.add(v);}});
+        const mesh=new THREE.InstancedMesh(o.geometry,o.material,points.length);
+        // Quantized GLB node transforms belong in the instance matrix, not baked into
+        // integer position accessors. This preserves Meshopt's precision and silhouette.
+        mesh.count=0;mesh.frustumCulled=false;mesh.castShadow=lod<2;mesh.receiveShadow=true;root.add(mesh);resources.add(mesh);
+        lods[lod].push({mesh,local:o.matrixWorld.clone()});
+      });
+    });
+    onTrees?.();
+  }).catch(e=>{console.warn("Nexus tree asset unavailable:",e);onTrees?.();});
+  const frustum=new THREE.Frustum(),viewProjection=new THREE.Matrix4(),sphere=new THREE.Sphere(),m=new THREE.Matrix4();
+  function updateDetail(camera:THREE.PerspectiveCamera,p:number){
+    camera.updateMatrixWorld();viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);frustum.setFromProjectionMatrix(viewProjection);
+    for(const t of grassTiles){
+      sphere.center.copy(t.center);sphere.radius=15;
+      const dist=camera.position.distanceTo(t.center);
+      t.mesh.visible=(!t.raw||p<.22)&&dist<150&&frustum.intersectsSphere(sphere);
+      if(t.mesh.visible){
+        // Full detail near camera; randomly distributed subpixel blades are thinned
+        // only in the distance, where the procedural ground still supplies the detail.
+        const count=dist<36?t.count:Math.max(1,Math.round(t.count*Math.max(.12,1-(dist-36)/110)));
+        t.mesh.count=count;
+      }
+    }
+    const counts=[0,0,0];
+    for(const pt of points){
+      sphere.center.copy(pt.center);sphere.radius=10*pt.scale+8;
+      const d=camera.position.distanceTo(pt.center)/pt.scale;
+      // Hysteresis prevents rapid LOD flipping while scrubbing back and forth.
+      const near=pt.lod===0?44:38,mid=pt.lod===1?142:130;
+      const lod=d<near?0:d<mid?1:2;pt.lod=lod;
+      if(d>260||!frustum.intersectsSphere(sphere))continue;
+      const i=counts[lod]++;
+      for(const b of lods[lod]){m.multiplyMatrices(pt.matrix,b.local);b.mesh.setMatrixAt(i,m);}
+    }
+    lods.forEach((list,i)=>list.forEach(b=>{b.mesh.count=counts[i];b.mesh.instanceMatrix.needsUpdate=true;}));
+  }
+  return {root,layers,treeTask,updateDetail,dispose:()=>{cancelled=true;root.clear();resources.forEach(x=>x.dispose());}};
 }
