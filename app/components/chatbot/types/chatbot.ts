@@ -13,6 +13,8 @@ export type ActionType =
   | "whatsapp"
   | "call";
 
+export type QuestionPair = [string, string];
+
 export interface ChatbotAction {
   type: ActionType;
   label: string;
@@ -23,7 +25,7 @@ export interface ChatbotQuestion {
   category: QuestionCategory;
   question: string;
   answer: string;
-  nextQuestions: [string, string, string];
+  nextQuestions: QuestionPair;
   actions?: ChatbotAction[];
 }
 
@@ -37,5 +39,5 @@ export interface Message {
 export interface ConversationState {
   messages: Message[];
   currentQuestionId: string | null;
-  suggestedQuestions: [string, string, string];
+  suggestedQuestions: QuestionPair;
 }

@@ -1,4 +1,5 @@
 "use client";
+
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -21,31 +22,38 @@ interface ChatbotProps {
 export default function Chatbot({
   companyName = "Nexus Assistant",
   actionLinks = {},
-  
 }: ChatbotProps) {
 
-  // Conversation Engine
-const router = useRouter();
+  const router = useRouter();
+
+  // ==========================================
+  // CONVERSATION ENGINE
+  // ==========================================
+
   const {
     isOpen,
+    isReplyPending,
     messages,
     currentQuestionId,
     suggestedQuestions,
-    canGoBack,
     toggleChat,
     closeChat,
     selectQuestion,
-    goBack,
     restartChat,
   } = useChatbot();
 
   const messagesRef = useRef<HTMLDivElement>(null);
 
+  const latestMessageRef = useRef<HTMLDivElement>(null);
+
   const [actionMessage, setActionMessage] = useState("");
 
-  // Smooth Automatic Scrolling
+  // ==========================================
+  // SMART AUTOMATIC SCROLLING
+  // ==========================================
 
   useEffect(() => {
+
     if (!isOpen || !messagesRef.current) return;
 
     const container = messagesRef.current;
@@ -55,105 +63,134 @@ const router = useRouter();
     ).matches;
 
     const frame = requestAnimationFrame(() => {
+
+      const latestMessage = latestMessageRef.current;
+
+      let scrollPosition = container.scrollHeight;
+
+      // If the latest answer is longer than the visible
+      // conversation area, scroll to its beginning.
+
+      if (
+        !isReplyPending &&
+        latestMessage &&
+        latestMessage.offsetHeight > container.clientHeight - 32
+      ) {
+
+        const containerRect =
+          container.getBoundingClientRect();
+
+        const messageRect =
+          latestMessage.getBoundingClientRect();
+
+        scrollPosition =
+          container.scrollTop +
+          messageRect.top -
+          containerRect.top -
+          16;
+      }
+
       container.scrollTo({
-        top: container.scrollHeight,
+        top: Math.max(0, scrollPosition),
         behavior: reducedMotion ? "instant" : "smooth",
       });
+
     });
 
     return () => cancelAnimationFrame(frame);
 
-  }, [messages, isOpen]);
+  }, [messages, isOpen, isReplyPending]);
 
-  // Business Actions
-const handleAction = (action: ChatbotAction) => {
-  const link = actionLinks[action.type]?.trim();
+  // ==========================================
+  // BUSINESS ACTIONS
+  // ==========================================
 
-  // Action has not been configured
+  const handleAction = (action: ChatbotAction) => {
 
-  if (!link) {
+    const link = actionLinks[action.type]?.trim();
+
+    if (!link) {
+      setActionMessage(
+        `${action.label} will be available after website integration.`
+      );
+      return;
+    }
+
+    setActionMessage("");
+
+    // Internal website navigation
+
+    if (
+      link.startsWith("/") &&
+      !link.startsWith("//") &&
+      !link.includes("\\")
+    ) {
+      router.push(link);
+      return;
+    }
+
+    // External website or WhatsApp
+
+    if (link.startsWith("https://")) {
+      window.open(link, "_blank", "noopener,noreferrer");
+      return;
+    }
+
+    // Phone and email actions
+
+    if (
+      link.startsWith("tel:") ||
+      link.startsWith("mailto:")
+    ) {
+      window.location.href = link;
+      return;
+    }
+
     setActionMessage(
-      `${action.label} will be available after website integration.`
+      "This action is currently unavailable."
     );
-    return;
-  }
+  };
 
-  setActionMessage("");
-
-  // Internal website navigation
-
-  if (
-    link.startsWith("/") &&
-    !link.startsWith("//") &&
-    !link.includes("\\")
-  ) {
-    router.push(link);
-    return;
-  }
-
-  // External website or WhatsApp navigation
-
-  if (link.startsWith("https://")) {
-    window.open(link, "_blank", "noopener,noreferrer");
-    return;
-  }
-
-  // Phone and email actions
-
-  if (
-    link.startsWith("tel:") ||
-    link.startsWith("mailto:")
-  ) {
-    window.location.href = link;
-    return;
-  }
-
-  // Unsupported link
-
-  setActionMessage("This action is currently unavailable.");
-};
-
-  // Question Selection
+  // ==========================================
+  // QUESTION SELECTION
+  // ==========================================
 
   const handleQuestion = (questionId: string) => {
+
+    if (isReplyPending) return;
+
     setActionMessage("");
+
     selectQuestion(questionId);
   };
 
-  // Back Navigation
-
-  const handleBack = () => {
-    setActionMessage("");
-    goBack();
-  };
-
-  // Restart Conversation
+  // ==========================================
+  // RESTART CONVERSATION
+  // ==========================================
 
   const handleRestart = () => {
+
     setActionMessage("");
+
     restartChat();
   };
 
   return (
     <div className="property-chatbot font-body">
 
-      {/* ================================= */}
-      {/* CHAT WINDOW */}
-      {/* ================================= */}
-
-     {isOpen && (
-  <section
-    aria-label="Nexus property assistance chatbot"
-    className="
-      chatbot-panel
-      flex flex-col
-      overflow-hidden
-      rounded-[24px]
-      border border-[#e1e3e7]
-      bg-white
-      text-[#111318]
-    "
-  >
+      {isOpen && (
+        <section
+          aria-label="Nexus property assistance chatbot"
+          className="
+            chatbot-panel
+            flex flex-col
+            overflow-hidden
+            rounded-[24px]
+            border border-[#e1e3e7]
+            bg-white
+            text-[#111318]
+          "
+        >
 
           {/* ================================= */}
           {/* NEXUS HEADER */}
@@ -185,7 +222,13 @@ const handleAction = (action: ChatbotAction) => {
                   hover:scale-105
                 "
               >
-                <span className="font-heading text-3xl font-bold leading-none text-[#d4a64a]">
+                <span
+                  className="
+                    font-heading text-3xl
+                    font-bold leading-none
+                    text-[#d4a64a]
+                  "
+                >
                   N
                 </span>
               </div>
@@ -194,11 +237,22 @@ const handleAction = (action: ChatbotAction) => {
 
               <div className="min-w-0">
 
-                <h2 className="truncate font-heading text-[17px] font-semibold tracking-tight text-white">
+                <h2
+                  className="
+                    truncate font-heading
+                    text-[17px] font-semibold
+                    tracking-tight text-white
+                  "
+                >
                   {companyName}
                 </h2>
 
-                <p className="mt-1 text-[11px] font-medium text-[#d4a64a]">
+                <p
+                  className="
+                    mt-1 text-[11px]
+                    font-medium text-[#d4a64a]
+                  "
+                >
                   Your property discovery guide
                 </p>
 
@@ -246,59 +300,18 @@ const handleAction = (action: ChatbotAction) => {
           </header>
 
           {/* ================================= */}
-          {/* CONVERSATION CONTROLS */}
+          {/* RESTART CONTROL */}
           {/* ================================= */}
 
           <div
             className="
               flex shrink-0
-              items-center justify-between
+              items-center justify-end
               border-b border-[#e1e3e7]
               bg-[#f7f6f2]
-              px-5 py-3
+              px-5 py-2.5
             "
           >
-
-            {/* Back Navigation */}
-
-            <button
-              type="button"
-              onClick={handleBack}
-              disabled={!canGoBack}
-              className="
-                group
-                flex items-center gap-1.5
-                text-xs font-medium
-                text-[#07152f]
-                transition-colors duration-200
-                hover:text-[#003b91]
-                disabled:cursor-not-allowed
-                disabled:text-[#a5a8af]
-              "
-            >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-                className="
-                  transition-transform duration-200
-                  group-enabled:group-hover:-translate-x-1
-                "
-              >
-                <path d="m12 19-7-7 7-7" />
-                <path d="M5 12h14" />
-              </svg>
-
-              Back
-            </button>
-
-            {/* Restart Conversation */}
 
             <button
               type="button"
@@ -332,21 +345,23 @@ const handleAction = (action: ChatbotAction) => {
               </svg>
 
               Restart
+
             </button>
 
           </div>
 
           {/* ================================= */}
-          {/* ANIMATED CONVERSATION AREA */}
+          {/* CONVERSATION AREA */}
           {/* ================================= */}
 
           <div
             ref={messagesRef}
             role="log"
             aria-live="polite"
+            aria-label="Conversation messages"
             className="
               flex min-h-0 flex-1
-              flex-col gap-5
+              flex-col gap-4
               overflow-y-auto
               overscroll-contain
               bg-white
@@ -354,13 +369,122 @@ const handleAction = (action: ChatbotAction) => {
             "
           >
 
-            {messages.map((message) => (
-              <ChatMessage
+            {messages.map((message, index) => (
+              <div
                 key={message.id}
-                message={message}
-                onAction={handleAction}
-              />
+                ref={
+                  index === messages.length - 1
+                    ? latestMessageRef
+                    : undefined
+                }
+                className="w-full shrink-0"
+              >
+                <ChatMessage
+                  message={message}
+                  onAction={handleAction}
+                />
+              </div>
             ))}
+
+            {/* ================================= */}
+            {/* ANIMATED RESPONSE INDICATOR */}
+            {/* ================================= */}
+
+            {isReplyPending && (
+
+              <div
+                className="
+                  nexus-reply-indicator
+                  flex w-full shrink-0
+                  items-start gap-2.5
+                "
+              >
+
+                {/* Nexus Avatar */}
+
+                <div
+                  aria-hidden="true"
+                  className="
+                    flex h-9 w-9 shrink-0
+                    items-center justify-center
+                    rounded-xl
+                    border border-[#d4a64a]/50
+                    bg-[#07152f]
+                  "
+                >
+                  <span
+                    className="
+                      font-heading text-xl
+                      font-bold text-[#d4a64a]
+                    "
+                  >
+                    N
+                  </span>
+                </div>
+
+                {/* Preparing Reply Bubble */}
+
+                <div
+                  className="
+                    rounded-[18px]
+                    rounded-tl-[5px]
+                    border border-[#e1e3e7]
+                    bg-[#f7f6f2]
+                    px-4 py-3
+                  "
+                >
+
+                  {/* Animated Gold Dots */}
+
+                  <div
+                    aria-hidden="true"
+                    className="
+                      mb-2 flex h-4
+                      items-center gap-1.5
+                    "
+                  >
+
+                    <span
+                      className="
+                        nexus-reply-dot
+                        h-2 w-2 rounded-full
+                        bg-[#d4a64a]
+                      "
+                    />
+
+                    <span
+                      className="
+                        nexus-reply-dot
+                        h-2 w-2 rounded-full
+                        bg-[#d4a64a]
+                      "
+                    />
+
+                    <span
+                      className="
+                        nexus-reply-dot
+                        h-2 w-2 rounded-full
+                        bg-[#d4a64a]
+                      "
+                    />
+
+                  </div>
+
+                  <p
+                    className="
+                      text-[11px]
+                      font-medium
+                      text-[#686d76]
+                    "
+                  >
+                    Preparing your reply...
+                  </p>
+
+                </div>
+
+              </div>
+
+            )}
 
           </div>
 
@@ -387,29 +511,34 @@ const handleAction = (action: ChatbotAction) => {
           )}
 
           {/* ================================= */}
-          {/* ANIMATED SUGGESTED QUESTIONS */}
+          {/* SUGGESTED QUESTIONS */}
           {/* ================================= */}
 
-          <div
-            className="
-              max-h-[45%]
-              shrink-0
-              overflow-y-auto
-              overscroll-contain
-              border-t border-[#e1e3e7]
-              bg-white
-            "
-          >
+          {!isReplyPending &&
+            suggestedQuestions.length > 0 && (
 
-            <SuggestedQuestions
-              key={`${currentQuestionId ?? "welcome"}-${suggestedQuestions
-                .map((question) => question.id)
-                .join("-")}`}
-              questions={suggestedQuestions}
-              onSelect={handleQuestion}
-            />
+              <div
+                className="
+                  max-h-[35%]
+                  shrink-0
+                  overflow-y-auto
+                  overscroll-contain
+                  border-t border-[#e1e3e7]
+                  bg-white
+                "
+              >
 
-          </div>
+                <SuggestedQuestions
+                  key={`${currentQuestionId ?? "welcome"}-${suggestedQuestions
+                    .map((question) => question.id)
+                    .join("-")}`}
+                  questions={suggestedQuestions}
+                  onSelect={handleQuestion}
+                />
+
+              </div>
+
+            )}
 
         </section>
       )}

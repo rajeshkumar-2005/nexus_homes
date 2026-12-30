@@ -1,10 +1,31 @@
 /* =========================================
-   CHATBOT BASE STYLES
+   CHATBOT BASE & LAYOUT CONFIGURATION
 ========================================= */
 
 .property-chatbot {
   font-family: var(--font-manrope, Arial, Helvetica, sans-serif);
+
+  --nexus-panel-width: 400px;
+  --nexus-panel-height: 640px;
+
+  --nexus-launcher-size: 64px;
+
+  --nexus-right-spacing: 24px;
+  --nexus-bottom-spacing: 24px;
+  --nexus-window-gap: 8px;
+
+  --nexus-z-index: 100;
+
+  --nexus-panel-bottom: calc(
+    var(--nexus-bottom-spacing) +
+    var(--nexus-launcher-size) +
+    var(--nexus-window-gap)
+  );
 }
+
+/* =========================================
+   BUTTON ACCESSIBILITY
+========================================= */
 
 .property-chatbot button {
   cursor: pointer;
@@ -17,7 +38,7 @@
 
 .property-chatbot button:focus-visible {
   outline: 2px solid #d4a64a;
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 
 /* =========================================
@@ -27,7 +48,7 @@
 @keyframes nexusPanelEnter {
   from {
     opacity: 0;
-    transform: translateY(24px) scale(0.96);
+    transform: translateY(20px) scale(0.96);
   }
 
   to {
@@ -37,6 +58,23 @@
 }
 
 .property-chatbot .chatbot-panel {
+  position: fixed;
+
+  right: var(--nexus-right-spacing);
+  bottom: var(--nexus-panel-bottom);
+
+  width: min(
+    var(--nexus-panel-width),
+    calc(100vw - 2 * var(--nexus-right-spacing))
+  );
+
+  height: min(
+    var(--nexus-panel-height),
+    calc(100dvh - var(--nexus-panel-bottom) - 16px)
+  );
+
+  z-index: var(--nexus-z-index);
+
   transform-origin: bottom right;
 
   animation: nexusPanelEnter 400ms
@@ -52,38 +90,9 @@
 ========================================= */
 
 @keyframes nexusBotMessage {
-  0% {
-    opacity: 0;
-    transform: translateY(18px) scale(0.96);
-  }
-
-  65% {
-    opacity: 1;
-    transform: translateY(-2px) scale(1.01);
-  }
-
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-.property-chatbot .nexus-bot-message {
-  transform-origin: bottom left;
-
-  animation: nexusBotMessage 650ms
-    cubic-bezier(0.22, 1, 0.36, 1)
-    120ms backwards;
-}
-
-/* =========================================
-   CUSTOMER MESSAGE ANIMATION
-========================================= */
-
-@keyframes nexusUserMessage {
   from {
     opacity: 0;
-    transform: translateY(12px) scale(0.97);
+    transform: translateY(16px) scale(0.97);
   }
 
   to {
@@ -92,19 +101,19 @@
   }
 }
 
-.property-chatbot .nexus-user-message {
-  transform-origin: bottom right;
+.property-chatbot .nexus-bot-message {
+  transform-origin: bottom left;
 
-  animation: nexusUserMessage 350ms
-    cubic-bezier(0.22, 1, 0.36, 1)
+  animation: nexusBotMessage 550ms
+    cubic-bezier(0.16, 1, 0.3, 1)
     backwards;
 }
 
 /* =========================================
-   SUGGESTED QUESTION ANIMATIONS
+   CUSTOMER MESSAGE ANIMATION
 ========================================= */
 
-@keyframes nexusQuestionEnter {
+@keyframes nexusUserMessage {
   from {
     opacity: 0;
     transform: translateY(10px) scale(0.98);
@@ -116,29 +125,120 @@
   }
 }
 
+.property-chatbot .nexus-user-message {
+  transform-origin: bottom right;
+
+  animation: nexusUserMessage 300ms
+    cubic-bezier(0.22, 1, 0.36, 1)
+    backwards;
+}
+
+/* =========================================
+   RESPONSE INDICATOR ENTRANCE
+========================================= */
+
+@keyframes nexusReplyEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.property-chatbot .nexus-reply-indicator {
+  transform-origin: bottom left;
+
+  animation: nexusReplyEnter 300ms
+    cubic-bezier(0.16, 1, 0.3, 1)
+    backwards;
+}
+
+/* =========================================
+   ANIMATED GOLD RESPONSE DOTS
+========================================= */
+
+@keyframes nexusReplyDot {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0) scale(0.85);
+    opacity: 0.45;
+  }
+
+  30% {
+    transform: translateY(-4px) scale(1.1);
+    opacity: 1;
+  }
+}
+
+.property-chatbot .nexus-reply-dot {
+  display: inline-block;
+
+  animation: nexusReplyDot 1.2s
+    ease-in-out infinite;
+}
+
+/* First dot */
+
+.property-chatbot .nexus-reply-dot:nth-child(1) {
+  animation-delay: 0ms;
+}
+
+/* Second dot */
+
+.property-chatbot .nexus-reply-dot:nth-child(2) {
+  animation-delay: 150ms;
+}
+
+/* Third dot */
+
+.property-chatbot .nexus-reply-dot:nth-child(3) {
+  animation-delay: 300ms;
+}
+
+/* =========================================
+   SUGGESTED QUESTION ANIMATIONS
+========================================= */
+
+@keyframes nexusQuestionEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .property-chatbot .nexus-question {
-  animation: nexusQuestionEnter 350ms
+  animation: nexusQuestionEnter 320ms
     cubic-bezier(0.16, 1, 0.3, 1)
     backwards;
 
   transition:
-    background-color 250ms ease,
-    border-color 250ms ease,
-    color 250ms ease,
-    transform 250ms ease,
-    box-shadow 250ms ease;
+    background-color 220ms ease,
+    border-color 220ms ease,
+    color 220ms ease,
+    transform 220ms ease,
+    box-shadow 220ms ease;
 }
+
+/* First suggested question */
 
 .property-chatbot .nexus-question:nth-of-type(1) {
-  animation-delay: 350ms;
+  animation-delay: 180ms;
 }
+
+/* Second suggested question */
 
 .property-chatbot .nexus-question:nth-of-type(2) {
-  animation-delay: 430ms;
-}
-
-.property-chatbot .nexus-question:nth-of-type(3) {
-  animation-delay: 510ms;
+  animation-delay: 280ms;
 }
 
 @media (hover: hover) {
@@ -171,6 +271,16 @@
 }
 
 .property-chatbot .nexus-launcher {
+  position: fixed;
+
+  right: var(--nexus-right-spacing);
+  bottom: var(--nexus-bottom-spacing);
+
+  width: var(--nexus-launcher-size);
+  height: var(--nexus-launcher-size);
+
+  z-index: calc(var(--nexus-z-index) + 1);
+
   isolation: isolate;
   overflow: hidden;
 
@@ -197,6 +307,22 @@
 }
 
 /* =========================================
+   LAUNCHER OPEN & CLOSED STATES
+========================================= */
+
+.property-chatbot .nexus-launcher[aria-expanded="false"] {
+  width: auto;
+  min-width: 64px;
+  padding: 0 18px 0 10px;
+}
+
+.property-chatbot .nexus-launcher[aria-expanded="true"] {
+  width: var(--nexus-launcher-size);
+  height: var(--nexus-launcher-size);
+  padding: 0;
+}
+
+/* =========================================
    GOLD REFLECTION EFFECT
 ========================================= */
 
@@ -218,7 +344,6 @@
   );
 
   transform: rotate(25deg);
-
   transition: left 650ms ease;
 
   pointer-events: none;
@@ -258,10 +383,11 @@
 }
 
 /* =========================================
-   RESPONSIVE DESIGN
+   RESPONSIVE MOBILE LAYOUT
 ========================================= */
 
 @media (max-width: 640px) {
+
   .property-chatbot .nexus-question {
     min-height: 44px;
   }
@@ -272,11 +398,24 @@
   }
 }
 
+@media (max-width: 639px) {
+
+  .property-chatbot {
+    --nexus-right-spacing: 12px;
+    --nexus-bottom-spacing: 16px;
+  }
+
+  .property-chatbot .nexus-launcher[aria-expanded="false"] {
+    padding: 0 14px 0 10px;
+  }
+}
+
 /* =========================================
-   ACCESSIBILITY
+   REDUCED MOTION ACCESSIBILITY
 ========================================= */
 
 @media (prefers-reduced-motion: reduce) {
+
   .property-chatbot *,
   .property-chatbot *::before,
   .property-chatbot *::after {
@@ -291,94 +430,5 @@
 
   .property-chatbot .nexus-launcher::after {
     display: none;
-  }
-}
-/* =========================================
-   NEXUS CHATBOT LAYOUT CONFIGURATION
-========================================= */
-
-.property-chatbot {
-  --nexus-panel-width: 400px;
-  --nexus-panel-height: 640px;
-
-  --nexus-launcher-size: 64px;
-
-  --nexus-right-spacing: 24px;
-  --nexus-bottom-spacing: 24px;
-  --nexus-window-gap: 8px;
-
-  --nexus-z-index: 100;
-
-  --nexus-panel-bottom: calc(
-    var(--nexus-bottom-spacing) +
-    var(--nexus-launcher-size) +
-    var(--nexus-window-gap)
-  );
-}
-
-/* Chatbot window */
-
-.property-chatbot .chatbot-panel {
-  position: fixed;
-
-  right: var(--nexus-right-spacing);
-  bottom: var(--nexus-panel-bottom);
-
-  width: min(
-    var(--nexus-panel-width),
-    calc(100vw - 2 * var(--nexus-right-spacing))
-  );
-
-  height: min(
-    var(--nexus-panel-height),
-    calc(100dvh - var(--nexus-panel-bottom) - 16px)
-  );
-
-  z-index: var(--nexus-z-index);
-}
-
-/* Floating launcher */
-
-.property-chatbot .nexus-launcher {
-  position: fixed;
-
-  right: var(--nexus-right-spacing);
-  bottom: var(--nexus-bottom-spacing);
-
-  width: var(--nexus-launcher-size);
-  height: var(--nexus-launcher-size);
-
-  z-index: calc(var(--nexus-z-index) + 1);
-}
-
-/* Mobile layout */
-
-@media (max-width: 639px) {
-  .property-chatbot {
-    --nexus-right-spacing: 12px;
-    --nexus-bottom-spacing: 16px;
-  }
-}
-/* =========================================
-   RECOGNIZABLE CHATBOT LAUNCHER
-========================================= */
-
-.property-chatbot .nexus-launcher[aria-expanded="false"] {
-  width: auto;
-  min-width: 64px;
-  padding: 0 18px 0 10px;
-}
-
-.property-chatbot .nexus-launcher[aria-expanded="true"] {
-  width: var(--nexus-launcher-size);
-  height: var(--nexus-launcher-size);
-  padding: 0;
-}
-
-/* Mobile adjustments */
-
-@media (max-width: 639px) {
-  .property-chatbot .nexus-launcher[aria-expanded="false"] {
-    padding: 0 14px 0 10px;
   }
 }

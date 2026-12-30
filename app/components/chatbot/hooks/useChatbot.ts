@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   chatbotData,
@@ -13,7 +13,24 @@ import type {
   ConversationState,
 } from "../types/chatbot";
 
-const createInitialState = (): ConversationState => ({
+// Response delay in milliseconds
+
+const RESPONSE_DELAY = 2500;
+
+// Pending response structure
+
+interface PendingReply {
+  questionId: string;
+  messageId: string;
+}
+
+interface ChatbotState extends ConversationState {
+  pendingReply: PendingReply | null;
+}
+
+// Initial conversation
+
+const createInitialState = (): ChatbotState => ({
   messages: [
     {
       id: "welcome",
@@ -21,42 +38,73 @@ const createInitialState = (): ConversationState => ({
       content: welcomeMessage,
     },
   ],
+
   currentQuestionId: null,
+
   suggestedQuestions: [...initialQuestions],
+
+  pendingReply: null,
 });
 
 export default function useChatbot() {
+
+  // Chatbot visibility
+
   const [isOpen, setIsOpen] = useState(false);
 
-  const [history, setHistory] = useState<ConversationState[]>(
-    () => [createInitialState()]
+  // Conversation state
+
+  const [state, setState] = useState<ChatbotState>(
+    createInitialState
   );
 
-  // Current conversation state
-  const currentState = history[history.length - 1];
+  // Unique message identifiers
 
-  // Open chatbot
+  const messageCounter = useRef(0);
+
+  // Pending response
+
+  const pendingReply = state.pendingReply;
+
+  const isReplyPending = pendingReply !== null;
+
+  // ==========================================
+  // OPEN CHATBOT
+  // ==========================================
+
   const openChat = () => {
     setIsOpen(true);
   };
 
-  // Close chatbot
+  // ==========================================
+  // CLOSE CHATBOT
+  // ==========================================
+
   const closeChat = () => {
     setIsOpen(false);
   };
 
-  // Toggle chatbot
+  // ==========================================
+  // TOGGLE CHATBOT
+  // ==========================================
+
   const toggleChat = () => {
     setIsOpen((previous) => !previous);
   };
 
-  // Handle question selection
+  // ==========================================
+  // QUESTION SELECTION
+  // ==========================================
+
   const selectQuestion = (questionId: string) => {
+
     const selectedQuestion = chatbotData[questionId];
 
     if (!selectedQuestion) return;
 
-    const messageId = crypto.randomUUID();
+    messageCounter.current += 1;
+
+    const messageId = `message-${messageCounter.current}`;
 
     const userMessage: Message = {
       id: `${messageId}-user`,
@@ -64,77 +112,141 @@ export default function useChatbot() {
       content: selectedQuestion.question,
     };
 
-    const botMessage: Message = {
-      id: `${messageId}-bot`,
-      role: "bot",
-      content: selectedQuestion.answer,
-      actions: selectedQuestion.actions,
-    };
+    setState((previousState) => {
 
-    setHistory((previousHistory) => {
-      const previousState =
-        previousHistory[previousHistory.length - 1];
+      // Prevent multiple simultaneous questions
 
-      // Only accept currently suggested questions
+      if (previousState.pendingReply) {
+        return previousState;
+      }
+
+      // Accept only currently suggested questions
+
       if (
         !previousState.suggestedQuestions.includes(questionId)
       ) {
-        return previousHistory;
+        return previousState;
       }
 
-      const newState: ConversationState = {
+      // Display user message immediately
+
+      return {
+        ...previousState,
+
         messages: [
           ...previousState.messages,
           userMessage,
-          botMessage,
         ],
 
-        currentQuestionId: questionId,
-
-        suggestedQuestions: [
-          ...selectedQuestion.nextQuestions,
-        ],
+        pendingReply: {
+          questionId,
+          messageId,
+        },
       };
-
-      return [...previousHistory, newState];
     });
   };
 
-  // Go back to previous conversation state
-  const goBack = () => {
-    setHistory((previousHistory) => {
-      if (previousHistory.length <= 1) {
-        return previousHistory;
-      }
+  // ==========================================
+  // DELAYED BOT RESPONSE
+  // ==========================================
 
-      return previousHistory.slice(0, -1);
-    });
-  };
+  useEffect(() => {
 
-  // Restart conversation
+    if (!pendingReply) return;
+
+    const timer = window.setTimeout(() => {
+
+      const selectedQuestion =
+        chatbotData[pendingReply.questionId];
+
+      setState((previousState) => {
+
+        // Prevent outdated replies after restart
+
+        if (
+          previousState.pendingReply?.messageId !==
+          pendingReply.messageId
+        ) {
+          return previousState;
+        }
+
+        // Safety check
+
+        if (!selectedQuestion) {
+          return {
+            ...previousState,
+            pendingReply: null,
+          };
+        }
+
+        // Create chatbot response
+
+        const botMessage: Message = {
+          id: `${pendingReply.messageId}-bot`,
+          role: "bot",
+          content: selectedQuestion.answer,
+          actions: selectedQuestion.actions,
+        };
+
+        // Display answer and next two questions
+
+        return {
+          messages: [
+            ...previousState.messages,
+            botMessage,
+          ],
+
+          currentQuestionId:
+            pendingReply.questionId,
+
+          suggestedQuestions: [
+            ...selectedQuestion.nextQuestions,
+          ],
+
+          pendingReply: null,
+        };
+      });
+
+    }, RESPONSE_DELAY);
+
+    // Cancel timer when conversation restarts
+    // or component is unmounted
+
+    return () => window.clearTimeout(timer);
+
+  }, [pendingReply]);
+
+  // ==========================================
+  // RESTART CONVERSATION
+  // ==========================================
+
   const restartChat = () => {
-    setHistory([createInitialState()]);
+    setState(createInitialState());
   };
+
+  // ==========================================
+  // EXPOSE CHATBOT FUNCTIONS
+  // ==========================================
 
   return {
     isOpen,
 
-    messages: currentState.messages,
+    isReplyPending,
 
-    currentQuestionId: currentState.currentQuestionId,
+    messages: state.messages,
 
-    suggestedQuestions:
-      currentState.suggestedQuestions.map(
-        (id) => chatbotData[id]
-      ),
+    currentQuestionId: state.currentQuestionId,
 
-    canGoBack: history.length > 1,
+    suggestedQuestions: isReplyPending
+      ? []
+      : state.suggestedQuestions.map(
+          (id) => chatbotData[id]
+        ),
 
     openChat,
     closeChat,
     toggleChat,
     selectQuestion,
-    goBack,
     restartChat,
   };
 }

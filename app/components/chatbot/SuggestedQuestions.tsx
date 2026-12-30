@@ -9,18 +9,37 @@ export default function SuggestedQuestions({
   questions,
   onSelect,
 }: SuggestedQuestionsProps) {
+
+  if (questions.length === 0) return null;
+
   return (
-    <div className="flex flex-col gap-2.5 bg-white px-4 pb-4 pt-3">
+    <div
+      className="
+        flex flex-col gap-2
+        bg-white
+        px-3.5 pb-3.5 pt-2.5
+      "
+    >
 
       {/* Section Heading */}
 
-      <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.15em] text-[#686d76]">
+      <p
+        className="
+          mb-0.5
+          text-[10px]
+          font-semibold
+          uppercase
+          tracking-[0.14em]
+          text-[#686d76]
+        "
+      >
         Explore further
       </p>
 
-      {/* Animated Question Buttons */}
+      {/* Maximum Two Suggested Questions */}
 
-      {questions.map((question) => (
+      {questions.slice(0, 2).map((question) => (
+
         <button
           key={question.id}
           type="button"
@@ -28,27 +47,33 @@ export default function SuggestedQuestions({
           className="
             nexus-question
             group
-            flex w-full
-            items-center justify-between gap-3
-            rounded-xl
+            flex w-full min-h-11
+            items-center justify-between
+            gap-2.5
+            rounded-[11px]
             border border-[#e1e3e7]
             bg-white
-            px-4 py-3.5
+            px-3 py-2.5
             text-left
             text-[13px]
             font-medium
-            leading-relaxed
+            leading-snug
             text-[#07152f]
             hover:border-[#d4a64a]
             hover:bg-[#07152f]
             hover:text-white
-            active:scale-[0.98]
           "
         >
 
           {/* Question Text */}
 
-          <span className="flex-1 transition-transform duration-300 group-hover:translate-x-0.5">
+          <span
+            className="
+              min-w-0 flex-1
+              transition-transform duration-300
+              group-hover:translate-x-0.5
+            "
+          >
             {question.question}
           </span>
 
@@ -57,7 +82,7 @@ export default function SuggestedQuestions({
           <span
             aria-hidden="true"
             className="
-              flex h-7 w-7 shrink-0
+              flex h-6 w-6 shrink-0
               items-center justify-center
               rounded-full
               bg-[#f7f6f2]
@@ -67,13 +92,14 @@ export default function SuggestedQuestions({
               group-hover:text-[#d4a64a]
             "
           >
+
             <svg
-              width="14"
-              height="14"
+              width="12"
+              height="12"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              strokeWidth="1.7"
+              strokeWidth="1.8"
               strokeLinecap="round"
               strokeLinejoin="round"
               className="
@@ -85,9 +111,11 @@ export default function SuggestedQuestions({
               <path d="M7 17 17 7" />
               <path d="M7 7h10v10" />
             </svg>
+
           </span>
 
         </button>
+
       ))}
 
     </div>
