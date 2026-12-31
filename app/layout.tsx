@@ -1,7 +1,7 @@
-
 import type { Metadata } from "next";
 import { Space_Grotesk, Manrope } from "next/font/google";
 
+import Footer from "./components/Footer";
 import FloatingButtons from "./components/FloatingButtons";
 import Chatbot from "./components/chatbot/Chatbot";
 import { site } from "./site.config";
@@ -31,12 +31,14 @@ export default function RootLayout({
 }) {
   return (
     <html
-  lang="en"
-  data-scroll-behavior="smooth"
-  className={`${spaceGrotesk.variable} ${manrope.variable}`}
->
+      lang="en"
+      data-scroll-behavior="smooth"
+      className={`${spaceGrotesk.variable} ${manrope.variable}`}
+    >
       <body className="bg-background font-body text-foreground antialiased">
         {children}
+
+        <Footer />
 
         <FloatingButtons />
 

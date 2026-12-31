@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import ContactHero from "./ContactHero";
 import ContactInfo from "./ContactInfo";
 import EnquiryForm from "./EnquiryForm";
-import ContactFooter from "./ContactFooter";
 import { site } from "../site.config";
 
 export const metadata: Metadata = {
@@ -18,7 +17,6 @@ export default function ContactPage() {
         <ContactInfo />
         <EnquiryForm />
       </main>
-      <ContactFooter />
     </>
   );
 }
